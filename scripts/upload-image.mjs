@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, mkdtemp, writeFile, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 
 const execFileAsync = promisify(execFile);
@@ -37,13 +38,21 @@ const existing = await execFileAsync("gh", ["api", endpoint], { maxBuffer: 1024 
 if (existing?.stdout) fail("IMAGE_ALREADY_EXISTS");
 
 const content = (await readFile(inputPath)).toString("base64");
-const message = `Add clue image: ${filename}`;
-await execFileAsync("gh", [
-  "api", "--method", "PUT", endpoint,
-  "-f", `message=${message}`,
-  "-f", `content=${content}`,
-  "-f", `branch=${BRANCH}`,
-], { maxBuffer: 1024 * 1024 });
+const request = JSON.stringify({
+  message: `Add clue image: ${filename}`,
+  content,
+  branch: BRANCH,
+});
+const tempDir = await mkdtemp(path.join(os.tmpdir(), "casebook-upload-"));
+const requestPath = path.join(tempDir, "request.json");
+try {
+  await writeFile(requestPath, request, { mode: 0o600 });
+  await execFileAsync("gh", ["api", "--method", "PUT", endpoint, "--input", requestPath], {
+    maxBuffer: 1024 * 1024,
+  });
+} finally {
+  await rm(tempDir, { recursive: true, force: true });
+}
 
 const rawUrl = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${repoPath}`;
 console.log(JSON.stringify({ ok: true, filename, bytes: metadata.size, imageUrl: rawUrl }, null, 2));
